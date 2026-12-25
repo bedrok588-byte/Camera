@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Камера с телефона на телефон</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;max-width:480px;margin:auto;padding:16px}
+button,input{font-size:18px;padding:12px;margin:6px 0;width:100%;box-sizing:border-box;border-radius:8px;border:0}
+video{width:100%;background:#000;border-radius:8px}
+#status{font-weight:bold;padding:8px 0}
+</style>
+</head>
+<body>
+<button id="share">Показывать мою камеру</button>
+<input id="code" placeholder="Код с другого телефона" autocapitalize="off" autocorrect="off">
+<button id="watch">Смотреть</button>
+<button id="stop">Стоп</button>
+<div id="status">Выключено</div>
+<video id="video" autoplay playsinline controls></video>
+<script>
+const $ = id => document.getElementById(id);
+const say = text => $('status').textContent = text;
+const PREFIX = 'mycam-';
+let peer = null, stream = null, busy = false;
+
+function newCode() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  return [...crypto.getRandomValues(new Uint8Array(10))]
+    .map(n => abc[n % abc.length]).join('');
+}
+
+function stop(text = 'Выключено') {
+  if (peer) peer.destroy();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  peer = stream = null;
+  busy = false;
+  $('video').srcObject = null;
+  say(text);
+}
+
+$('stop').onclick = () => stop();
+
+$('share').onclick = async () => {
+  stop();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(
+      {video: {facingMode: 'environment'}, audio: true});
+  } catch (e) {
+    return say('Нет доступа к камере или микрофону');
+  }
+  $('video').muted = true;
+  $('video').srcObject = stream;
+  const code = newCode();
+  peer = new Peer(PREFIX + code);
+  peer.on('open', () => say('🔴 Камера включена. Ваш код: ' + code));
+  peer.on('error', e => stop('Ошибка: ' + e.type));
+  peer.on('connection', conn => {
+    if (busy || !confirm('Разрешить другому телефону видеть и слышать вас?'))
+      return conn.on('open', () => conn.close());
+    busy = true;
+    const call = peer.call(conn.peer, stream);
+    say('🔴 Идёт трансляция камеры и микрофона');
+    conn.on('close', () => {
+      call.close();
+      busy = false;
+      say('🔴 Зритель отключился. Ваш код: ' + code);
+    });
+  });
+};
+
+$('watch').onclick = () => {
+  const code = $('code').value.trim().toLowerCase();
+  if (!code) return say('Введите код');
+  stop('Подключаюсь, ждите разрешения…');
+  $('video').muted = false;
+  peer = new Peer();
+  peer.on('open', () => {
+    const conn = peer.connect(PREFIX + code);
+    conn.on('close', () => stop('Трансляция закончена'));
+  });
+  peer.on('call', call => {
+    call.answer();
+    call.on('stream', remote => {
+      $('video').srcObject = remote;
+      $('video').play().catch(() => say('Нажмите ▶ на видео'));
+      say('Вы смотрите трансляцию');
+    });
+  });
+  peer.on('error', e => stop('Не удалось подключиться: ' + e.type));
+};
+</script>
+</body>
+</html>
